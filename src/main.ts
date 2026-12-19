@@ -234,3 +234,4 @@ const created = await glasses.createPage('준비 중…', '한국어로 말하�
 if (!created) setStatus('error', '안경 화면을 만들지 못했습니다. 안경 연결을 확인하세요.')
 renderConversation(transcript.view(), settings, getAdvW)
 await start()
+scheduleRender()
