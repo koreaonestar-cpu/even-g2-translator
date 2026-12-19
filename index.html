@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+    <meta name="theme-color" content="#0e3b2a" />
+    <title>G2 통역 · 중국어·일본어·영어</title>
+  </head>
+  <body>
+    <header class="top">
+      <div class="title">
+        <h1>G2 통역</h1>
+        <div id="status" data-kind="idle">시작하는 중…</div>
+      </div>
+      <button id="pause-btn" type="button" class="pill">일시정지</button>
+    </header>
+
+    <nav id="target-tabs" class="seg" aria-label="번역 대상 언어">
+      <button type="button" data-target="zh" class="on" aria-pressed="true">중국어</button>
+      <button type="button" data-target="ja" aria-pressed="false">일본어</button>
+      <button type="button" data-target="en" aria-pressed="false">영어</button>
+    </nav>
+
+    <p id="preview-note" class="note preview" hidden>
+      브라우저 미리보기입니다. 실제 안경 대신 아래 “렌즈 미리보기”에 표시되고, 이 컴퓨터의 마이크를 씁니다.
+    </p>
+
+    <section class="card show">
+      <div class="row between">
+        <h2 id="show-title">상대에게 보여주기 · 简体中文</h2>
+      </div>
+      <p id="show-main" class="main-text placeholder" lang="zh-CN">한국어로 말하면 중국어 번역문이 여기에 크게 나옵니다.</p>
+      <p id="show-pron" class="pron-text"></p>
+      <p id="show-ko" class="ko-small"></p>
+      <div class="row">
+        <button id="speak-btn" type="button" disabled>🔊 읽어주기</button>
+        <button id="big-btn" type="button" disabled>크게 보기</button>
+      </div>
+      <p id="tts-note" class="note"></p>
+    </section>
+
+    <section class="card">
+      <h2>직접 입력해서 안경에 띄우기</h2>
+      <form id="type-form" class="row">
+        <input
+          id="type-input"
+          type="text"
+          autocomplete="off"
+          enterkeyhint="send"
+          placeholder="한국어로 입력 (예: 이거 얼마예요?)"
+        />
+        <button type="submit" class="primary">보내기</button>
+      </form>
+      <div id="quick-chips" class="chips"></div>
+      <p class="note">안경 없이도, 또는 시끄러운 곳에서 한국어를 쳐서 바로 렌즈에 번역·발음을 띄워 봅니다.</p>
+    </section>
+
+    <section class="card">
+      <div class="row between">
+        <h2>대화</h2>
+        <button id="clear-btn" type="button" class="link">지우기</button>
+      </div>
+      <div id="log" aria-live="polite"></div>
+    </section>
+
+    <details id="lens-box" class="card">
+      <summary>렌즈 미리보기 (576×288)</summary>
+      <div id="lens-preview" title="클릭: 탭 · 더블클릭: 두 번 탭">
+        <div class="lens-status"></div>
+        <div class="lens-body"></div>
+      </div>
+      <small>G2 렌즈와 같은 글꼴 폭 기준으로 줄을 맞춥니다. 클릭하면 안경 탭, 더블클릭하면 두 번 탭과 같습니다.</small>
+    </details>
+
+    <details id="settings-box" class="card">
+      <summary>설정</summary>
+      <form id="settings-form">
+        <label>
+          번역 서비스
+          <select id="set-provider">
+            <option value="gemini">Google Gemini (기본 · 무료 키)</option>
+            <option value="openai">OpenAI (선택 · 유료 키)</option>
+          </select>
+        </label>
+        <label data-provider="gemini">
+          Gemini API 키
+          <span class="field">
+            <input
+              id="set-gkey"
+              type="password"
+              autocomplete="off"
+              spellcheck="false"
+              placeholder="aistudio.google.com/apikey 에서 발급"
+            />
+            <button type="button" class="link key-toggle" data-for="set-gkey">보기</button>
+          </span>
+          <small>
+            구글 계정으로 <b>aistudio.google.com/apikey</b> → “API 키 만들기”를 누르면 무료로 받습니다. 키는 이
+            기기에만 저장됩니다.
+          </small>
+        </label>
+        <label data-provider="gemini">
+          Gemini 모델
+          <input id="set-gmodel" type="text" autocomplete="off" spellcheck="false" />
+          <small>기본 gemini-2.5-flash. 그 모델이 없으면 gemini-2.0-flash 등으로 자동으로 넘어갑니다.</small>
+        </label>
+        <label data-provider="openai">
+          OpenAI API 키
+          <span class="field">
+            <input
+              id="set-okey"
+              type="password"
+              autocomplete="off"
+              spellcheck="false"
+              placeholder="platform.openai.com/api-keys 에서 발급"
+            />
+            <button type="button" class="link key-toggle" data-for="set-okey">보기</button>
+          </span>
+          <small>키는 이 기기에만 저장됩니다. OpenAI는 유료 계정과 결제가 필요합니다.</small>
+        </label>
+        <label data-provider="openai">
+          OpenAI 번역 모델
+          <input id="set-omodel" type="text" autocomplete="off" spellcheck="false" />
+        </label>
+        <label data-provider="openai">
+          OpenAI 음성인식 모델
+          <input id="set-ostt" type="text" autocomplete="off" spellcheck="false" />
+        </label>
+        <label>
+          마이크
+          <select id="set-mic">
+            <option value="glasses">안경 마이크</option>
+            <option value="phone">휴대폰 마이크</option>
+          </select>
+        </label>
+        <label>
+          발음 표기 <span id="pron-target-name" class="muted"></span>
+          <select id="set-pron"></select>
+        </label>
+        <label class="check"><input id="set-mine" type="checkbox" /> 렌즈에 한국어 원문 표시</label>
+        <label class="check"><input id="set-autospeak" type="checkbox" /> 번역문을 자동으로 읽어주기</label>
+        <label>
+          읽기 속도
+          <input id="set-rate" type="range" min="0.5" max="1.5" step="0.1" />
+        </label>
+        <button type="submit" class="primary">저장하고 다시 연결</button>
+        <p id="save-note" class="note"></p>
+      </form>
+    </details>
+
+    <div id="big-view" hidden>
+      <p id="big-text" lang="zh-CN"></p>
+      <p id="big-pron" class="big-pron"></p>
+      <p id="big-ko" class="big-ko"></p>
+      <small>화면을 누르면 닫힙니다</small>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
