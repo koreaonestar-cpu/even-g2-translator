@@ -27,7 +27,7 @@ Even Realities G2 스마트 안경용 **한국어 통역 앱**(Even Hub SDK 기�
 3. 배포된 주소의 QR 코드를 스캔합니다.
 4. 앱이 열리면 **설정 → Gemini API 키**에 붙여넣고 **저장하고 다시 연결**을 누릅니다.
 
-배포 주소: `https://koreaonestar-cpu.github.io/even-g2-ko-zh-translator/` (저장소 이름에 맞게 바뀔 수 있음)
+배포 주소: `https://koreaonestar-cpu.github.io/even-g2-translator/` 
 
 ## 사용법
 
