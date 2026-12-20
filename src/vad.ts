@@ -8,6 +8,11 @@ export interface VadOptions {
   endSilenceMs?: number
   /** Speech needed before an utterance starts. */
   minSpeechMs?: number
+  /**
+   * Speech-level audio a finished clip must contain to be sent. Shorter clips
+   * (a click, a cough, a door slam) are dropped as noise.
+   */
+  minVoicedMs?: number
   /** Audio kept from before speech started, so first syllables are not cut. */
   preRollMs?: number
   /** Long monologues are cut here and sent in pieces. */
@@ -36,6 +41,7 @@ function rms(samples: Int16Array): number {
 export class Segmenter {
   private endSilence: number
   private minSpeech: number
+  private minVoiced: number
   private preRoll: number
   private maxLen: number
   private minRms: number
@@ -44,6 +50,8 @@ export class Segmenter {
   private speaking = false
   private speechRun = 0
   private silenceRun = 0
+  /** Loud samples accumulated in the current utterance. */
+  private voiced = 0
   private pre: Int16Array[] = []
   private preLen = 0
   private cur: Int16Array[] = []
@@ -56,6 +64,7 @@ export class Segmenter {
   ) {
     this.endSilence = ms(opts.endSilenceMs ?? 800)
     this.minSpeech = ms(opts.minSpeechMs ?? 150)
+    this.minVoiced = ms(opts.minVoicedMs ?? 250)
     this.preRoll = ms(opts.preRollMs ?? 300)
     this.maxLen = ms(opts.maxUtteranceMs ?? 15000)
     this.minRms = opts.minRms ?? 400
@@ -80,6 +89,7 @@ export class Segmenter {
         this.silenceRun = 0
         this.cur = this.pre
         this.curLen = this.preLen
+        this.voiced = Math.min(this.speechRun, this.curLen)
         this.pre = []
         this.preLen = 0
       }
@@ -88,7 +98,15 @@ export class Segmenter {
 
     this.cur.push(samples)
     this.curLen += samples.length
-    this.silenceRun = loud ? 0 : this.silenceRun + samples.length
+    if (loud) {
+      this.voiced += samples.length
+      this.silenceRun = 0
+    } else {
+      // Track the background level between words too, so a changing room
+      // (shop → street) does not leave the threshold stuck low or high.
+      this.noise = this.noise * 0.95 + level * 0.05
+      this.silenceRun += samples.length
+    }
     if (this.silenceRun >= this.endSilence || this.curLen >= this.maxLen) this.finish()
   }
 
@@ -100,6 +118,8 @@ export class Segmenter {
   reset(): void {
     this.speaking = false
     this.speechRun = 0
+    this.silenceRun = 0
+    this.voiced = 0
     this.pre = []
     this.preLen = 0
     this.cur = []
@@ -121,7 +141,9 @@ export class Segmenter {
       out.set(c, off)
       off += c.length
     }
+    const voiced = this.voiced
     this.reset()
-    this.onUtterance(out)
+    // Too short to be speech (click, cough, bang): do not spend an API call on it.
+    if (voiced >= this.minVoiced) this.onUtterance(out)
   }
 }

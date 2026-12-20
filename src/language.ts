@@ -15,11 +15,15 @@ export interface ScriptCounts {
   han: number
   kana: number
   latin: number
+  /** Letters from any other script (Arabic, Cyrillic, Devanagari, Greek, Thai…). */
+  other: number
 }
+
+const UNICODE_LETTER = /\p{L}/u
 
 /** Counts characters by script family. Numbers, spaces and punctuation are ignored. */
 export function countScripts(text: string): ScriptCounts {
-  const c: ScriptCounts = { hangul: 0, han: 0, kana: 0, latin: 0 }
+  const c: ScriptCounts = { hangul: 0, han: 0, kana: 0, latin: 0, other: 0 }
   for (const ch of text) {
     const cp = ch.codePointAt(0) ?? 0
     if (
@@ -45,6 +49,8 @@ export function countScripts(text: string): ScriptCounts {
       (cp >= 0xc0 && cp <= 0x24f) // Latin-1 Supplement / Extended letters
     ) {
       c.latin++
+    } else if (UNICODE_LETTER.test(ch)) {
+      c.other++
     }
   }
   return c

@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import {
   OpenAIError,
+  buildTranscriptionPrompt,
   describeOpenAIError,
+  filterTranscription,
+  isIgnorableTranscription,
   transcribeWav,
   translateTextOpenAI,
   translateUtteranceOpenAI,
@@ -159,7 +162,7 @@ describe('OpenAI audio path', () => {
     expect(r.language).toBe('none')
   })
 
-  it('transcribeWav posts a WAV file and the STT model', async () => {
+  it('transcribeWav posts a WAV file, the STT model and a script-aware prompt hint', async () => {
     let seen: FormData | null = null
     const fakeFetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
       seen = init?.body as FormData
@@ -169,6 +172,20 @@ describe('OpenAI audio path', () => {
     expect(text).toBe('你好')
     expect(seen).toBeInstanceOf(FormData)
     expect(seen!.get('model')).toBe('gpt-4o-mini-transcribe')
+    const prompt = String(seen!.get('prompt') ?? '')
+    expect(prompt).toContain('Korean speaker')
+    expect(prompt).toContain('Simplified Chinese')
+    expect(prompt).toContain('Hangul')
+    expect(prompt).toContain('Arabic')
+    expect(prompt).toContain('Cyrillic')
+  })
+
+  it('builds a target-specific prompt hint for Japanese and English', () => {
+    expect(buildTranscriptionPrompt('ja')).toContain('Japanese')
+    expect(buildTranscriptionPrompt('ja')).toContain('Korean speaker')
+    expect(buildTranscriptionPrompt('ja')).not.toContain('Simplified Chinese')
+    expect(buildTranscriptionPrompt('en')).toContain('English')
+    expect(buildTranscriptionPrompt('en')).not.toContain('Japanese')
   })
 
   it('describes API errors as before', () => {
@@ -176,5 +193,90 @@ describe('OpenAI audio path', () => {
     expect(describeOpenAIError(429, '').fatal).toBe(true)
     expect(describeOpenAIError(500, '').fatal).toBe(false)
     expect(new OpenAIError('x', true).name).toBe('OpenAIError')
+  })
+})
+
+describe('STT hallucination filter', () => {
+  it('drops third-language hallucinations seen on the device', () => {
+    // Screenshot 2026-12-20: túrka. / Летошо. / توفر مو
+    expect(filterTranscription('túrka.', 'zh')).toBe('')
+    expect(filterTranscription('Летошо.', 'zh')).toBe('')
+    expect(filterTranscription('توفر مو', 'zh')).toBe('')
+    expect(filterTranscription('Лето.', 'zh')).toBe('')
+    expect(filterTranscription('नमस्ते', 'zh')).toBe('')
+    expect(filterTranscription('Γεια σου', 'en')).toBe('')
+    // Even a mix is dropped when the foreign script appears at all.
+    expect(filterTranscription('이거 Летошо', 'zh')).toBe('')
+  })
+
+  it('keeps Korean and target-language speech, including mixed English words', () => {
+    expect(filterTranscription('이거 얼마예요?', 'zh')).toBe('이거 얼마예요?')
+    expect(filterTranscription('这个多少钱？', 'zh')).toBe('这个多少钱？')
+    expect(filterTranscription('这个 Nike 的多少钱？', 'zh')).toBe('这个 Nike 的多少钱？')
+    expect(filterTranscription('我做 OEM 的', 'zh')).toBe('我做 OEM 的')
+    expect(filterTranscription('これはいくらですか？', 'ja')).toBe('これはいくらですか？')
+    expect(filterTranscription('이거 얼마예요?', 'ja')).toBe('이거 얼마예요?')
+    expect(filterTranscription('How much is this?', 'en')).toBe('How much is this?')
+    expect(filterTranscription('이거 얼마예요?', 'en')).toBe('이거 얼마예요?')
+  })
+
+  it('drops text made mostly of scripts unrelated to Korean and the target language', () => {
+    expect(isIgnorableTranscription('How much is this?', 'zh')).toBe(true)
+    expect(isIgnorableTranscription('How much is this?', 'ja')).toBe(true)
+    expect(isIgnorableTranscription('这个多少钱？', 'en')).toBe(true)
+    expect(isIgnorableTranscription('これはいくらですか？', 'zh')).toBe(true)
+    expect(isIgnorableTranscription('Thank you 啊', 'zh')).toBe(true)
+    expect(filterTranscription('12345', 'zh')).toBe('')
+    expect(filterTranscription('...', 'zh')).toBe('')
+  })
+
+  it('drops typical silence/noise hallucinations', () => {
+    expect(filterTranscription('Thank you for watching!', 'en')).toBe('')
+    expect(filterTranscription('Thanks for watching.', 'zh')).toBe('')
+    expect(filterTranscription('Please subscribe to my channel', 'en')).toBe('')
+    expect(filterTranscription('시청해 주셔서 감사합니다', 'zh')).toBe('')
+    expect(filterTranscription('구독과 좋아요 부탁드립니다', 'zh')).toBe('')
+    expect(filterTranscription('ご視聴ありがとうございました', 'ja')).toBe('')
+    expect(filterTranscription('请不吝点赞 订阅 转发', 'zh')).toBe('')
+    expect(filterTranscription('Продолжение следует...', 'zh')).toBe('')
+    expect(filterTranscription('[Music]', 'en')).toBe('')
+    expect(filterTranscription('(웃음)', 'zh')).toBe('')
+    expect(filterTranscription('♪ ... ♪', 'zh')).toBe('')
+    expect(filterTranscription('Thank you. Thank you. Thank you.', 'en')).toBe('')
+    expect(filterTranscription('music', 'zh')).toBe('')
+  })
+
+  it('does not call chat/completions when STT returns a hallucination', async () => {
+    const urls: string[] = []
+    const sttTexts = ['túrka.', 'Летошо.', 'توفر مو']
+    for (const sttText of sttTexts) {
+      const fakeFetch = (async (input: RequestInfo | URL) => {
+        const url = String(input)
+        urls.push(url)
+        if (url.endsWith('/audio/transcriptions')) return jsonResponse({ text: sttText })
+        throw new Error('chat/completions must not be called for filtered noise')
+      }) as typeof fetch
+      const r = await translateUtteranceOpenAI(new Int16Array(160), { apiKey: 'k', target: 'zh', fetchFn: fakeFetch })
+      expect(r.language).toBe('none')
+      expect(r.original).toBe('')
+      expect(r.translation).toBe('')
+    }
+    expect(urls.every((u) => u.endsWith('/audio/transcriptions'))).toBe(true)
+  })
+
+  it('translates real Chinese speech after the STT prompt + filter', async () => {
+    let prompt = ''
+    const fakeFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.endsWith('/audio/transcriptions')) {
+        prompt = String((init?.body as FormData).get('prompt') ?? '')
+        return jsonResponse({ text: '这个多少钱？' })
+      }
+      return chatOk(ZH_TO_KO)
+    }) as typeof fetch
+    const r = await translateUtteranceOpenAI(new Int16Array(160), { apiKey: 'k', target: 'zh', fetchFn: fakeFetch })
+    expect(prompt).toContain('Simplified Chinese')
+    expect(r.language).toBe('target')
+    expect(r.translation).toBe('이거 얼마예요?')
   })
 })

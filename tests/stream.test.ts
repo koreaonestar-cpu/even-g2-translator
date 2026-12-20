@@ -33,7 +33,7 @@ describe('startStream', () => {
         onBusy: () => {},
       },
     )
-    stream.sendPcm(pcm(3200, 3000))
+    stream.sendPcm(pcm(6400, 3000))
     stream.sendPcm(pcm(16000, 0))
     await new Promise((r) => setTimeout(r, 30))
     expect(got.length).toBe(1)
@@ -62,10 +62,10 @@ describe('startStream', () => {
         onBusy: () => {},
       },
     )
-    stream.sendPcm(pcm(3200, 3000))
+    stream.sendPcm(pcm(6400, 3000))
     stream.sendPcm(pcm(16000, 0))
     await new Promise((r) => setTimeout(r, 30))
-    stream.sendPcm(pcm(3200, 3000))
+    stream.sendPcm(pcm(6400, 3000))
     stream.sendPcm(pcm(16000, 0))
     await new Promise((r) => setTimeout(r, 30))
     expect(calls).toBe(1)

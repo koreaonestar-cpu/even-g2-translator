@@ -73,7 +73,7 @@ G2 펌웨어 글꼴에 병음 성조 기호가 있는지 `getAdvW`(1/16px 단위
 ```bash
 npm install
 npm run dev      # http://localhost:5173 (브라우저에서는 렌즈 미리보기로 동작)
-npm test         # 단위 테스트 81개
+npm test         # 단위 테스트 90개
 npm run build    # dist/ 생성
 
 # 대상 저장소 이름이 다를 때 (GitHub Pages 경로)
@@ -104,6 +104,11 @@ PAGES_BASE=/even-g2-translator/ npm run build
 | `src/stream.ts` | 마이크 → VAD → 번역 엔진 → 결과 순서대로 전달 |
 | `src/ui.ts`, `index.html`, `src/styles.css` | 휴대폰 화면 |
 | `src/main.ts` | 전체 연결 |
+
+## 버전 변경
+
+- **v0.1.2** — OpenAI 음성인식(`gpt-4o-mini-transcribe`)에 대상 언어별 `prompt` 힌트를 넣어 한국어↔중국어(일본어·영어) 대화임을 알립니다. 아랍어·키릴·데바나가리 등 대화에 없는 문자로 받아적은 무음/소음 환각(`túrka.`, `Летошо.`, `توفر مو` 등)과 전형적인 무음 환각 문구("Thank you for watching", "[Music]" 등)는 번역하지 않고 버립니다. VAD는 250ms 미만의 짧은 소음 클립(박수·기침·충격음)을 API로 보내지 않습니다.
+- **v0.1.1** — 상대 외국어 발화가 중국어로 잘못 번역되던 문제 수정, 외국어 발화는 발음 줄 숨김, 렌즈 본문 세로 가운데 정렬.
 
 ## 알려진 한계
 
