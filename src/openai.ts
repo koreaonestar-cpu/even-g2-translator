@@ -3,7 +3,7 @@
 // 2) /v1/chat/completions returns the same JSON as the Gemini schema.
 
 import { JSON_KEYS, buildRepairPrompt, parseResultJson, toWav } from './gemini'
-import { applyRepair, countScripts, normalizeResult } from './language'
+import { applyRepair, countScripts, normalizeResult, type RepairDirection } from './language'
 import { EMPTY_RESULT, type EngineError, type TargetLang, type TranslationResult } from './types'
 
 export const OPENAI_DEFAULT_MODEL = 'gpt-4o-mini'
@@ -91,13 +91,13 @@ export function maxTokensFor(text: string): number {
   return Math.min(480, Math.max(180, 140 + text.length * 4))
 }
 
-const STT_LANGUAGE: Record<TargetLang, string> = {
+export const STT_LANGUAGE: Record<TargetLang, string> = {
   zh: 'Simplified Chinese (简体中文)',
   ja: 'Japanese (日本語)',
   en: 'English',
 }
 
-const STT_EXAMPLE: Record<TargetLang, string> = {
+export const STT_EXAMPLE: Record<TargetLang, string> = {
   zh: '这个多少钱？',
   ja: 'これはいくらですか？',
   en: 'How much is this?',
@@ -320,6 +320,27 @@ async function chatJson(
   return parseResultJson(content)
 }
 
+/**
+ * Forced-direction follow-up for a result whose language/direction was wrong
+ * (e.g. Chinese speech "translated" into Chinese). Shared by the 2-step HTTP
+ * path and the Realtime WebSocket path.
+ */
+export async function repairTranslationOpenAI(
+  original: string,
+  direction: RepairDirection,
+  opts: OpenAICallOptions,
+): Promise<TranslationResult> {
+  return normalizeResult(
+    await chatJson(
+      opts,
+      buildRepairPrompt(opts.target, direction, original),
+      `Sentence:\n${original}`,
+      maxTokensFor(original),
+    ),
+    opts.target,
+  ).result
+}
+
 /** Text (Korean or foreign) → the translation JSON. */
 export async function translateTextOpenAI(text: string, opts: OpenAICallOptions): Promise<TranslationResult> {
   const first = normalizeResult(
@@ -334,15 +355,7 @@ export async function translateTextOpenAI(text: string, opts: OpenAICallOptions)
   if (!first.repair) return first.result
   try {
     const original = first.result.original
-    const repaired = normalizeResult(
-      await chatJson(
-        opts,
-        buildRepairPrompt(opts.target, first.repair, original),
-        `Sentence:\n${original}`,
-        maxTokensFor(original),
-      ),
-      opts.target,
-    ).result
+    const repaired = await repairTranslationOpenAI(original, first.repair, opts)
     return applyRepair(first.result, repaired, first.repair, opts.target)
   } catch {
     return first.result

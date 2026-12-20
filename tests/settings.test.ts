@@ -43,6 +43,27 @@ describe('settings', () => {
     expect(activeKey({ ...DEFAULT_SETTINGS, provider: 'openai', geminiKey: 'g', openaiKey: 'o' })).toBe('o')
   })
 
+  it('defaults OpenAI realtime streaming to ON with gpt-realtime-2.1-mini', () => {
+    const s = parseSettings(null)
+    expect(s.openaiRealtime).toBe(true)
+    expect(s.openaiRealtimeModel).toBe('gpt-realtime-2.1-mini')
+  })
+
+  it('keeps a stored realtime toggle off and repairs an empty realtime model', () => {
+    const off = parseSettings(
+      JSON.stringify({ provider: 'openai', openaiKey: 'sk-1', openaiRealtime: false, openaiRealtimeModel: '  ' }),
+    )
+    expect(off.openaiRealtime).toBe(false)
+    expect(off.openaiRealtimeModel).toBe('gpt-realtime-2.1-mini')
+    const custom = parseSettings(JSON.stringify({ openaiRealtimeModel: ' gpt-realtime-2.1 ' }))
+    expect(custom.openaiRealtime).toBe(true)
+    expect(custom.openaiRealtimeModel).toBe('gpt-realtime-2.1')
+    // Settings saved by v0.1.3 (no realtime fields) switch realtime on by default.
+    const old = parseSettings(JSON.stringify({ provider: 'openai', openaiKey: 'sk-1', openaiModel: 'gpt-4o-mini' }))
+    expect(old.openaiRealtime).toBe(true)
+    expect(old.openaiRealtimeModel).toBe('gpt-realtime-2.1-mini')
+  })
+
   it('reads and writes pronunciation settings per target', () => {
     const en = withPron({ ...DEFAULT_SETTINGS, target: 'en' }, 'off')
     expect(en.pronEn).toBe('off')

@@ -377,7 +377,9 @@ small {
 }
 
 .lens-body {
-  margin-top: 0.6cqw;
+  /* Body container sits at y=88px (see BODY_TOP in glasses.ts): 88/576 = 15.28cqw
+     minus the 1.4cqw preview padding and 4.3cqw status line. */
+  margin-top: 9.6cqw;
   font-size: 3.3cqw;
   line-height: 4.69cqw; /* 27px at 576px width */
   white-space: pre-wrap;

@@ -69,6 +69,28 @@ describe('phone UI wiring', () => {
     expect(saved.pronZh).toBe('numbers')
   })
 
+  it('saves the OpenAI realtime toggle and model', () => {
+    const { handlers } = setup({ provider: 'openai', openaiKey: 'sk-1' })
+    const real = document.querySelector<HTMLInputElement>('#set-oreal')!
+    const model = document.querySelector<HTMLInputElement>('#set-orealmodel')!
+    expect(real.checked).toBe(true)
+    expect(model.value).toBe('gpt-realtime-2.1-mini')
+    real.checked = false
+    model.value = 'gpt-realtime-2.1'
+    document.querySelector<HTMLSelectElement>('#set-provider')!.value = 'openai'
+    document.querySelector<HTMLFormElement>('#settings-form')!.dispatchEvent(new Event('submit', { cancelable: true }))
+    const saved = handlers.onSave.mock.calls[0][0] as Settings
+    expect(saved.openaiRealtime).toBe(false)
+    expect(saved.openaiRealtimeModel).toBe('gpt-realtime-2.1')
+    // An empty realtime model falls back to the current value.
+    model.value = ''
+    real.checked = true
+    document.querySelector<HTMLFormElement>('#settings-form')!.dispatchEvent(new Event('submit', { cancelable: true }))
+    const again = handlers.onSave.mock.calls[1][0] as Settings
+    expect(again.openaiRealtime).toBe(true)
+    expect(again.openaiRealtimeModel).toBe('gpt-realtime-2.1')
+  })
+
   it('sends typed Korean text and quick phrases', () => {
     const { handlers } = setup()
     document.querySelector<HTMLInputElement>('#type-input')!.value = '이거 얼마예요?'

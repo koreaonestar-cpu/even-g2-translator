@@ -21,6 +21,7 @@ let micOn = false
 let lensStatus = ''
 let lensBody = ''
 let pendingCount = 0
+let realtimeFallback = false
 
 // ── Lens ────────────────────────────────────────────────────────────────────
 async function showLensStatus(text: string): Promise<void> {
@@ -60,19 +61,29 @@ function liveLensStatus(): string {
   return '듣는 중 · 탭: 일시정지'
 }
 
+function modeLabel(): string {
+  if (settings.provider !== 'openai' || !settings.openaiRealtime) return ''
+  return realtimeFallback ? ' · 기본 방식' : ' · 실시간'
+}
+
 function showLive(): void {
   if (paused) return
   if (pendingCount > 0) {
     setStatus('live', '번역 중…')
     void showLensStatus('번역 중...')
   } else {
-    setStatus('live', `듣는 중 · 한국어 → ${TARGET_LABEL[settings.target]}`)
+    setStatus('live', `듣는 중 · 한국어 → ${TARGET_LABEL[settings.target]}${modeLabel()}`)
     void showLensStatus(liveLensStatus())
   }
 }
 
 function onStreamStatus(status: StreamStatus, detail?: string): void {
   if (status === 'live') {
+    if (!paused) showLive()
+    return
+  }
+  if (status === 'fallback') {
+    realtimeFallback = true
     if (!paused) showLive()
     return
   }
@@ -102,6 +113,7 @@ async function start(): Promise<void> {
   paused = false
   setPaused(false)
   pendingCount = 0
+  realtimeFallback = false
 
   if (!activeKey(settings)) {
     setStatus('error', 'API 키를 입력하세요 (아래 설정)')

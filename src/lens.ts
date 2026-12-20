@@ -4,6 +4,10 @@
 //   번역: 我最喜欢冬天。
 //   발음: ▶ wǒ zuì xǐhuān dōngtiān
 //
+// Vertical placement is done by the body container's y coordinate (see
+// BODY_TOP in glasses.ts), not by leading blank lines: G2 firmware trims blank
+// lines at the start of a text container, which used to pin the text to the top.
+//
 // Pure logic: width measurement is passed in, so tests use a fake one.
 
 import { pickPronunciation } from './pronunciation'
@@ -57,18 +61,7 @@ export function placeholderText(s: Settings): string {
   return `한국어로 말하면 ${TARGET_LABEL[s.target]} 번역과 발음이 여기에 나옵니다.`
 }
 
-/**
- * Pads the top with blank lines so that a short block of text sits near the
- * vertical center of the lens instead of clinging to the top edge. Full pages
- * (maxLines lines) are left untouched.
- */
-export function centerLines(lines: string[], maxLines: number): string[] {
-  if (!lines.length || lines.length >= maxLines) return lines
-  const pad = Math.round((maxLines - lines.length) / 2)
-  return [...Array<string>(pad).fill(''), ...lines]
-}
-
-/** Returns the newest lines that fit on the lens, vertically centered, joined with newlines. */
+/** Returns the newest lines that fit on the lens, joined with newlines. */
 export function buildLensBody(entry: Entry | null | undefined, opts: LensOptions): string {
   const lines: string[] = []
   const push = (label: string, text: string) => {
@@ -79,7 +72,7 @@ export function buildLensBody(entry: Entry | null | undefined, opts: LensOptions
 
   if (!entry) {
     const placeholder = wrap(placeholderText(opts.settings), opts.maxWidth, opts.measure).slice(0, opts.maxLines)
-    return centerLines(placeholder, opts.maxLines).join('\n')
+    return placeholder.join('\n')
   }
 
   // Korean speech (ko): Korean original → target translation → pronunciation,
@@ -100,9 +93,9 @@ export function buildLensBody(entry: Entry | null | undefined, opts: LensOptions
 
   if (!lines.length) {
     const placeholder = wrap(placeholderText(opts.settings), opts.maxWidth, opts.measure).slice(0, opts.maxLines)
-    return centerLines(placeholder, opts.maxLines).join('\n')
+    return placeholder.join('\n')
   }
   // When a long sentence does not fit, keep the bottom lines (pronunciation
   // and translation) and drop the top (original) first.
-  return centerLines(lines.slice(-opts.maxLines), opts.maxLines).join('\n')
+  return lines.slice(-opts.maxLines).join('\n')
 }

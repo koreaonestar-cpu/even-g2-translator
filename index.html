@@ -126,6 +126,17 @@
           OpenAI 음성인식 모델
           <input id="set-ostt" type="text" autocomplete="off" spellcheck="false" />
         </label>
+        <label class="check" data-provider="openai">
+          <input id="set-oreal" type="checkbox" /> ⚡ 실시간 스트리밍 (Realtime WebSocket · 빠름)
+        </label>
+        <label data-provider="openai">
+          Realtime 모델
+          <input id="set-orealmodel" type="text" autocomplete="off" spellcheck="false" />
+          <small>
+            기본 gpt-realtime-2.1-mini. 말하는 중에 음성을 바로 보내 말 끝나자마자 번역합니다. 연결이 안 되면 기존 2단계
+            방식으로 자동으로 넘어갑니다.
+          </small>
+        </label>
         <label>
           마이크
           <select id="set-mic">

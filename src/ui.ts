@@ -108,6 +108,8 @@ export function mountUi(settings: Settings, isReal: boolean, h: UiHandlers, adva
       openaiKey: $<HTMLInputElement>('#set-okey').value.trim(),
       openaiModel: $<HTMLInputElement>('#set-omodel').value.trim() || current.openaiModel,
       openaiSttModel: $<HTMLInputElement>('#set-ostt').value.trim() || current.openaiSttModel,
+      openaiRealtime: $<HTMLInputElement>('#set-oreal').checked,
+      openaiRealtimeModel: $<HTMLInputElement>('#set-orealmodel').value.trim() || current.openaiRealtimeModel,
       micSource: micSel.value as MicSource,
       showMine: $<HTMLInputElement>('#set-mine').checked,
       autoSpeak: $<HTMLInputElement>('#set-autospeak').checked,
@@ -203,6 +205,8 @@ function fillSettings(s: Settings, isReal: boolean): void {
   $<HTMLInputElement>('#set-okey').value = s.openaiKey
   $<HTMLInputElement>('#set-omodel').value = s.openaiModel
   $<HTMLInputElement>('#set-ostt').value = s.openaiSttModel
+  $<HTMLInputElement>('#set-oreal').checked = s.openaiRealtime
+  $<HTMLInputElement>('#set-orealmodel').value = s.openaiRealtimeModel
   $<HTMLSelectElement>('#set-mic').value = isReal ? (s.micSource === 'phone' ? 'phone' : 'glasses') : 'browser'
   $<HTMLInputElement>('#set-mine').checked = s.showMine
   $<HTMLInputElement>('#set-autospeak').checked = s.autoSpeak

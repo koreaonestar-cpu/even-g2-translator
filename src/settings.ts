@@ -1,6 +1,7 @@
 import type { MicSource, PronEn, PronJa, PronZh, Provider, TargetLang } from './types'
 import { GEMINI_DEFAULT_MODEL } from './gemini'
 import { OPENAI_DEFAULT_MODEL, OPENAI_DEFAULT_STT_MODEL } from './openai'
+import { OPENAI_DEFAULT_REALTIME_MODEL } from './openaiRealtime'
 
 export interface Settings {
   /** Which translation service to use. */
@@ -14,6 +15,10 @@ export interface Settings {
   openaiKey: string
   openaiModel: string
   openaiSttModel: string
+  /** OpenAI: stream mic audio over Realtime WebSocket (default ON). */
+  openaiRealtime: boolean
+  /** Realtime model used when openaiRealtime is ON. */
+  openaiRealtimeModel: string
   micSource: MicSource
   /** Show the spoken original on the lens too. */
   showMine: boolean
@@ -35,6 +40,8 @@ export const DEFAULT_SETTINGS: Settings = {
   openaiKey: '',
   openaiModel: OPENAI_DEFAULT_MODEL,
   openaiSttModel: OPENAI_DEFAULT_STT_MODEL,
+  openaiRealtime: true,
+  openaiRealtimeModel: OPENAI_DEFAULT_REALTIME_MODEL,
   micSource: 'glasses',
   showMine: true,
   pronZh: 'marks',
@@ -63,6 +70,12 @@ export function parseSettings(raw: string | null | undefined): Settings {
     if (typeof s.geminiModel !== 'string' || !s.geminiModel.trim()) s.geminiModel = GEMINI_DEFAULT_MODEL
     if (typeof s.openaiModel !== 'string' || !s.openaiModel.trim()) s.openaiModel = OPENAI_DEFAULT_MODEL
     if (typeof s.openaiSttModel !== 'string' || !s.openaiSttModel.trim()) s.openaiSttModel = OPENAI_DEFAULT_STT_MODEL
+    s.openaiRealtime = s.openaiRealtime !== false
+    if (typeof s.openaiRealtimeModel !== 'string' || !s.openaiRealtimeModel.trim()) {
+      s.openaiRealtimeModel = OPENAI_DEFAULT_REALTIME_MODEL
+    } else {
+      s.openaiRealtimeModel = s.openaiRealtimeModel.trim()
+    }
     s.showMine = !!s.showMine
     s.autoSpeak = !!s.autoSpeak
     if (typeof s.speechRate !== 'number' || !(s.speechRate >= 0.5 && s.speechRate <= 1.5)) {

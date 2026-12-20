@@ -1,13 +1,23 @@
-// Mic PCM → VAD utterance → translation engine → result handler.
-// Utterances are translated one after another and delivered in speaking order.
+// Mic PCM → translation engine → result handler.
+// With OpenAI selected, the Realtime WebSocket path streams the audio live and
+// delivers the result as soon as the text is done. If that connection cannot
+// be opened or drops, the stream switches to the existing HTTP path (local VAD
+// → upload → translate) automatically, replaying any audio buffered while the
+// socket was connecting.
 
 import { translateUtterance } from './gemini'
-import { translateUtteranceOpenAI } from './openai'
+import { repairTranslationOpenAI, translateUtteranceOpenAI } from './openai'
+import {
+  connectOpenAIRealtime,
+  type RealtimeCallbacks,
+  type RealtimeOptions,
+  type RealtimeSession,
+} from './openaiRealtime'
 import { Segmenter } from './vad'
 import { activeKey, type Settings } from './settings'
 import { isEngineError, type TargetLang, type TranslationResult } from './types'
 
-export type StreamStatus = 'live' | 'error'
+export type StreamStatus = 'live' | 'fallback' | 'error'
 
 export interface StreamHandlers {
   onResult: (r: TranslationResult, target: TargetLang) => void
@@ -19,6 +29,8 @@ export interface StreamOptions {
   settings: Settings
   /** Override for tests. */
   translate?: (pcm: Int16Array, target: TargetLang) => Promise<TranslationResult>
+  /** Override for tests: replaces connectOpenAIRealtime. */
+  connectRealtime?: (opts: RealtimeOptions, cb: RealtimeCallbacks) => RealtimeSession
 }
 
 export interface TranslationStream {
@@ -51,7 +63,8 @@ export function startStream(opts: StreamOptions, h: StreamHandlers): Translation
 
   const busy = () => h.onBusy(inFlight)
 
-  const segmenter = new Segmenter((pcm) => {
+  // ── HTTP path: local VAD cuts utterances, then upload each clip ─────────────
+  const onUtterance = (pcm: Int16Array) => {
     if (closed || fatal) return
     inFlight++
     busy()
@@ -79,27 +92,120 @@ export function startStream(opts: StreamOptions, h: StreamHandlers): Translation
       const message = out.e instanceof Error ? out.e.message : String(out.e)
       h.onStatus('error', message)
     })
-  })
+  }
+
+  let segmenter: Segmenter | null = null
+  const httpBuffered: Uint8Array[] = []
+  const ensureSegmenter = (): Segmenter => {
+    if (!segmenter) {
+      segmenter = new Segmenter(onUtterance)
+      for (const c of httpBuffered.splice(0)) segmenter.push(c)
+    }
+    return segmenter
+  }
+  const feedHttp = (chunk: Uint8Array) => {
+    if (segmenter) segmenter.push(chunk)
+    else httpBuffered.push(chunk)
+  }
+
+  // ── Realtime path (OpenAI WebSocket streaming, default when OpenAI chosen) ──
+  let realtimeActive = false
+  let realtime: RealtimeSession | null = null
+  const useRealtime = s.provider === 'openai' && s.openaiRealtime !== false
 
   if (!activeKey(s)) {
     fatal = true
     h.onStatus('error', 'API 키가 없습니다. 휴대폰 화면의 설정에서 입력하세요.')
   } else {
     h.onStatus('live')
+    if (useRealtime) {
+      realtimeActive = true
+      const connect = opts.connectRealtime ?? connectOpenAIRealtime
+      try {
+        realtime = connect(
+          {
+            apiKey: s.openaiKey,
+            model: s.openaiRealtimeModel,
+            target,
+            repair: (original, direction) =>
+              repairTranslationOpenAI(original, direction, {
+                apiKey: s.openaiKey,
+                model: s.openaiModel,
+                target,
+              }),
+          },
+          {
+            onReady: () => {
+              if (!closed && !fatal) h.onStatus('live')
+            },
+            onResult: (r) => {
+              if (closed || fatal || !realtimeActive) return
+              if (r.language !== 'none' && (r.original.trim() || r.translation.trim())) {
+                h.onResult(r, target)
+              }
+              h.onStatus('live')
+            },
+            onBusy: (b) => {
+              if (closed || fatal || !realtimeActive) return
+              inFlight = b ? 1 : 0
+              busy()
+            },
+            onError: (message) => {
+              if (closed || fatal || !realtimeActive) return
+              h.onStatus('error', message)
+            },
+            onFallback: (reason, buffered, wasFatal) => {
+              if (closed) return
+              realtimeActive = false
+              realtime = null
+              inFlight = 0
+              if (wasFatal) {
+                fatal = true
+                h.onStatus('error', reason)
+                return
+              }
+              h.onStatus('fallback', reason)
+              busy()
+              const seg = ensureSegmenter()
+              for (const c of buffered) seg.push(c)
+            },
+          },
+        )
+      } catch {
+        realtimeActive = false
+        h.onStatus('fallback', '실시간 연결을 시작하지 못해 기존 방식으로 전환합니다.')
+        ensureSegmenter()
+      }
+    } else {
+      ensureSegmenter()
+    }
   }
 
   return {
     sendPcm(chunk) {
       if (closed || fatal || paused) return
-      segmenter.push(chunk)
+      if (realtimeActive && realtime) {
+        realtime.sendPcm(chunk)
+        return
+      }
+      feedHttp(chunk)
     },
     setPaused(p) {
       paused = p
-      if (p) segmenter.flush()
+      if (p) {
+        if (realtimeActive && realtime) realtime.setPaused(true)
+        else segmenter?.flush()
+      } else if (realtimeActive && realtime) {
+        realtime.setPaused(false)
+      }
     },
     close() {
-      segmenter.flush()
+      if (!realtimeActive) segmenter?.flush()
       closed = true
+      if (realtime) {
+        realtime.close()
+        realtime = null
+      }
     },
   }
 }

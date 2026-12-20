@@ -20,6 +20,14 @@ export const LENS_H = 288
 export const LINE_H = 27
 export const PAD = 4
 export const STATUS_H = 34
+/**
+ * Top of the body text container on the 576×288 lens (was 34, right under the
+ * status bar). G2 firmware trims leading blank lines in a text container, so
+ * vertical centring has to come from the container's own y coordinate: 88 + 4
+ * padding puts the first line at 92 px, and a typical 2–3 line result then sits
+ * around the lens middle while long results still fit 7 lines down to 288 px.
+ */
+export const BODY_TOP = 88
 
 export const STATUS_ID = 1
 export const STATUS_NAME = 'status'
@@ -42,11 +50,11 @@ export interface Glasses {
   exit(): Promise<void>
 }
 
-/** Body area: below the one-line status bar. */
+/** Body area: a centred band starting below the one-line status bar. */
 export function bodyGeometry() {
-  const height = LENS_H - STATUS_H
+  const height = LENS_H - BODY_TOP
   return {
-    y: STATUS_H,
+    y: BODY_TOP,
     height,
     maxWidth: LENS_W - 2 * PAD - 8,
     maxLines: Math.floor((height - 2 * PAD) / LINE_H),

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { buildLensBody, centerLines, placeholderText, wrap } from '../src/lens'
+import { buildLensBody, placeholderText, wrap } from '../src/lens'
+import { BODY_TOP, LINE_H, LENS_H, STATUS_H, bodyGeometry } from '../src/glasses'
 import { DEFAULT_SETTINGS, type Settings } from '../src/settings'
 import type { Entry } from '../src/transcript'
 
@@ -40,37 +41,37 @@ describe('buildLensBody', () => {
     ])
   })
 
-  it('centers short text vertically instead of pinning it to the top', () => {
+  it('does not rely on leading blank lines (G2 firmware trims them)', () => {
     const lines = buildLensBody(makeEntry(), opts(DEFAULT_SETTINGS)).split('\n')
-    // 3 content lines in a 9-line lens sit on rows 3-5 (3 blank lines above,
-    // rows 6-8 left empty below) — the visual middle of the lens.
-    expect(lines).toEqual([
-      '',
-      '',
-      '',
-      '원문: 나는 겨울이 제일 좋아',
-      '번역: 我最喜欢冬天。',
-      '발음: ▶ wǒ zuì xǐhuān dōngtiān',
-    ])
-    const first = lines.findIndex((l) => l !== '')
-    const last = lines.length - 1
-    expect(first).toBe(3)
-    expect(last).toBe(5)
-    expect(first).toBe(9 - 1 - last) // same room above and below
+    expect(lines[0]).toBe('원문: 나는 겨울이 제일 좋아')
+    expect(lines).toHaveLength(3)
   })
 
-  it('centerLines pads the top to reach the middle and leaves full pages alone', () => {
-    expect(centerLines(['a'], 9)).toEqual(['', '', '', '', 'a'])
-    expect(centerLines(['a', 'b'], 9)).toEqual(['', '', '', '', 'a', 'b'])
-    expect(centerLines(['a', 'b', 'c'], 9)).toEqual(['', '', '', 'a', 'b', 'c'])
-    const full = ['1', '2', '3', '4', '5', '6', '7', '8', '9']
-    expect(centerLines(full, 9)).toEqual(full)
+  it('moves the body container itself down so short text sits near the lens middle', () => {
+    const g = bodyGeometry()
+    // Body container y is lowered well below the 34px status bar (84–100 band).
+    expect(BODY_TOP).toBeGreaterThanOrEqual(84)
+    expect(BODY_TOP).toBeLessThanOrEqual(100)
+    expect(g.y).toBe(BODY_TOP)
+    expect(g.y).toBeGreaterThan(STATUS_H + LINE_H)
+    expect(g.height).toBeGreaterThanOrEqual(180)
+    expect(g.height).toBeLessThanOrEqual(200)
+    expect(g.maxLines).toBe(7)
+    // First line starts at y + 4 padding: a typical 3-line result is centred
+    // around the vertical middle of the 288px lens (within one line height).
+    const firstTop = g.y + 4
+    for (const lineCount of [2, 3, 4]) {
+      const blockCenter = firstTop + (lineCount * LINE_H) / 2
+      expect(Math.abs(blockCenter - LENS_H / 2)).toBeLessThanOrEqual(LINE_H)
+    }
+    // 7 lines still fit inside the lens.
+    expect(firstTop + g.maxLines * LINE_H).toBeLessThanOrEqual(LENS_H)
   })
 
-  it('centers the placeholder too', () => {
+  it('does not pad the placeholder with blank lines either', () => {
     const lines = buildLensBody(null, opts(DEFAULT_SETTINGS)).split('\n')
-    expect(lines[0]).toBe('')
-    expect(lines.filter(Boolean).join(' ')).toContain('중국어 번역과 발음')
+    expect(lines[0]).not.toBe('')
+    expect(lines.join(' ')).toContain('중국어 번역과 발음')
   })
 
   it('uses numeric pinyin when the setting says so', () => {
@@ -151,10 +152,8 @@ describe('buildLensBody', () => {
       pinyinNumeric: 'zhe4ge5 duo1shao3 qian2',
     })
     const body = buildLensBody(e, opts(DEFAULT_SETTINGS))
-    const lines = body.split('\n')
     expect(content(body)).toEqual(['원문: 这个多少钱？', '번역: 이거 얼마예요?'])
-    // 2 content lines are centered in the 9-line lens (4 blank lines above).
-    expect(lines.findIndex((l) => l !== '')).toBe(4)
+    expect(body.split('\n')[0]).toBe('원문: 这个多少钱？')
     expect(body).not.toContain('발음')
     expect(body).not.toContain('zhège')
   })
