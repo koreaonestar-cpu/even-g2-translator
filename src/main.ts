@@ -10,8 +10,6 @@ import { speak, stopSpeaking } from './speech'
 import { mountUi, renderConversation, setPaused, setStatus } from './ui'
 import { TARGET_LABEL, TARGET_TTS_LANG } from './types'
 
-const RENDER_INTERVAL_MS = 120
-
 const glasses = await connectGlasses()
 let settings: Settings = parseSettings(await glasses.getItem(SETTINGS_KEY))
 
@@ -31,29 +29,22 @@ async function showLensStatus(text: string): Promise<void> {
   await glasses.setStatus(text)
 }
 
-let renderTimer: ReturnType<typeof setTimeout> | null = null
-let renderQueued = false
-
+// Updates the lens first (the glasses request is queued before anything else)
+// and then the phone screen. Called straight from onResult so the translation
+// does not sit behind a render-interval timer before it reaches the lens.
 function scheduleRender(): void {
-  renderQueued = true
-  if (renderTimer) return
-  renderTimer = setTimeout(async () => {
-    renderTimer = null
-    if (!renderQueued) return
-    renderQueued = false
-    renderConversation(transcript.view(), settings, getAdvW)
-    const body = buildLensBody(transcript.latest(), {
-      maxWidth: geo.maxWidth,
-      maxLines: geo.maxLines,
-      settings,
-      measure: getTextWidth,
-      advW: getAdvW,
-    })
-    if (body !== lensBody) {
-      lensBody = body
-      await glasses.setBody(body)
-    }
-  }, RENDER_INTERVAL_MS)
+  const body = buildLensBody(transcript.latest(), {
+    maxWidth: geo.maxWidth,
+    maxLines: geo.maxLines,
+    settings,
+    measure: getTextWidth,
+    advW: getAdvW,
+  })
+  if (body !== lensBody) {
+    lensBody = body
+    void glasses.setBody(body)
+  }
+  renderConversation(transcript.view(), settings, getAdvW)
 }
 
 // ── Voice read-aloud ────────────────────────────────────────────────────────

@@ -43,7 +43,7 @@ const EXAMPLE_FOREIGN: Record<TargetLang, string> = {
   en: '"How much is this?"',
 }
 
-const JSON_KEYS =
+export const JSON_KEYS =
   '"language" ("ko" | "target" | "other" | "none"), "original", "translation", "pinyin", "pinyin_numeric", "reading_hangul", "reading_romaji", "reading_ipa"'
 
 /**

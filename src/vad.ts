@@ -2,6 +2,10 @@
 // Pure logic (no timers): time is measured in samples, so it is unit tested.
 
 export const SAMPLE_RATE = 16000
+/** Silence that ends an utterance. Shortened from 800 ms in v0.1.3 so replies start sooner. */
+export const VAD_DEFAULT_END_SILENCE_MS = 450
+/** Audio kept after the last loud sample so soft final syllables are not clipped. */
+export const VAD_DEFAULT_TAIL_MS = 150
 
 export interface VadOptions {
   /** Silence that ends an utterance. */
@@ -19,6 +23,8 @@ export interface VadOptions {
   maxUtteranceMs?: number
   /** Absolute floor for "speech" loudness (RMS of int16 samples). */
   minRms?: number
+  /** Audio kept after the last loud sample (default 150 ms). */
+  tailMs?: number
 }
 
 const ms = (v: number) => Math.round((v * SAMPLE_RATE) / 1000)
@@ -45,6 +51,7 @@ export class Segmenter {
   private preRoll: number
   private maxLen: number
   private minRms: number
+  private tail: number
 
   private noise = 200
   private speaking = false
@@ -52,6 +59,8 @@ export class Segmenter {
   private silenceRun = 0
   /** Loud samples accumulated in the current utterance. */
   private voiced = 0
+  /** End of the last loud chunk in `cur` (samples), for trimming trailing silence. */
+  private lastLoudEnd = 0
   private pre: Int16Array[] = []
   private preLen = 0
   private cur: Int16Array[] = []
@@ -62,12 +71,13 @@ export class Segmenter {
     private onUtterance: (pcm: Int16Array) => void,
     opts: VadOptions = {},
   ) {
-    this.endSilence = ms(opts.endSilenceMs ?? 800)
+    this.endSilence = ms(opts.endSilenceMs ?? VAD_DEFAULT_END_SILENCE_MS)
     this.minSpeech = ms(opts.minSpeechMs ?? 150)
     this.minVoiced = ms(opts.minVoicedMs ?? 250)
     this.preRoll = ms(opts.preRollMs ?? 300)
     this.maxLen = ms(opts.maxUtteranceMs ?? 15000)
     this.minRms = opts.minRms ?? 400
+    this.tail = ms(opts.tailMs ?? VAD_DEFAULT_TAIL_MS)
   }
 
   get isSpeaking(): boolean {
@@ -89,6 +99,7 @@ export class Segmenter {
         this.silenceRun = 0
         this.cur = this.pre
         this.curLen = this.preLen
+        this.lastLoudEnd = this.curLen
         this.voiced = Math.min(this.speechRun, this.curLen)
         this.pre = []
         this.preLen = 0
@@ -101,6 +112,7 @@ export class Segmenter {
     if (loud) {
       this.voiced += samples.length
       this.silenceRun = 0
+      this.lastLoudEnd = this.curLen
     } else {
       // Track the background level between words too, so a changing room
       // (shop → street) does not leave the threshold stuck low or high.
@@ -120,6 +132,7 @@ export class Segmenter {
     this.speechRun = 0
     this.silenceRun = 0
     this.voiced = 0
+    this.lastLoudEnd = 0
     this.pre = []
     this.preLen = 0
     this.cur = []
@@ -135,11 +148,16 @@ export class Segmenter {
   }
 
   private finish() {
-    const out = new Int16Array(this.curLen)
+    // Drop the trailing silence that triggered the cut (keep a short tail for
+    // soft final syllables). A shorter clip uploads and transcribes faster.
+    const len = Math.min(this.curLen, this.lastLoudEnd + this.tail)
+    const out = new Int16Array(len)
     let off = 0
     for (const c of this.cur) {
-      out.set(c, off)
-      off += c.length
+      if (off >= len) break
+      const part = c.length <= len - off ? c : c.subarray(0, len - off)
+      out.set(part, off)
+      off += part.length
     }
     const voiced = this.voiced
     this.reset()

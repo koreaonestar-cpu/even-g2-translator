@@ -62,15 +62,18 @@ export function startStream(opts: StreamOptions, h: StreamHandlers): Translation
     chain = chain.then(async () => {
       const out = await job
       inFlight--
-      busy()
       if (closed) return
       if (out.ok) {
+        // Deliver the result first (the lens body update is queued to the
+        // glasses right away), then update the busy/status line.
         if (out.r.language !== 'none' && (out.r.original.trim() || out.r.translation.trim())) {
           h.onResult(out.r, target)
         }
         if (!fatal) h.onStatus('live')
+        busy()
         return
       }
+      busy()
       const fatalErr = isEngineError(out.e) && out.e.fatal
       if (fatalErr) fatal = true
       const message = out.e instanceof Error ? out.e.message : String(out.e)

@@ -1,14 +1,17 @@
 import { describe, expect, it } from 'vitest'
 import {
   OpenAIError,
+  buildChatPrompt,
   buildTranscriptionPrompt,
   describeOpenAIError,
   filterTranscription,
   isIgnorableTranscription,
+  maxTokensFor,
   transcribeWav,
   translateTextOpenAI,
   translateUtteranceOpenAI,
 } from '../src/openai'
+import { buildPrompt } from '../src/gemini'
 
 const KO_TO_ZH = {
   language: 'ko',
@@ -52,6 +55,55 @@ function chatOk(result: Record<string, unknown>): Response {
 }
 
 describe('OpenAI prompt wiring', () => {
+  it('keeps chat decoding fast and bounded: temperature 0, tight max_tokens, compact prompt', async () => {
+    const bodies: Record<string, unknown>[] = []
+    const fakeFetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>)
+      return chatOk(KO_TO_ZH)
+    }) as typeof fetch
+
+    await translateTextOpenAI('이거 얼마예요?', { apiKey: 'k', target: 'zh', fetchFn: fakeFetch })
+    expect(bodies[0].temperature).toBe(0)
+    expect(bodies[0].max_tokens).toBe(maxTokensFor('이거 얼마예요?'))
+    expect(bodies[0].max_tokens).toBeGreaterThanOrEqual(180)
+    expect(bodies[0].max_tokens).toBeLessThanOrEqual(480)
+    const system = (bodies[0].messages as { content: string }[])[0].content
+    expect(system).toContain('translate INTO natural Korean')
+    expect(system).toContain('translate INTO Simplified Chinese')
+    expect(system).toContain('MUST NOT be Chinese, Japanese or English')
+    expect(system).toContain('Return ONLY a JSON object')
+    expect(system).toContain('"pinyin_numeric"')
+    // Shorter than the full Gemini prompt (fewer prefill tokens).
+    expect(system.length).toBeLessThan(buildPrompt('zh', true).length)
+  })
+
+  it('grows max_tokens with the sentence and caps it for runaway output', () => {
+    expect(maxTokensFor('안녕')).toBe(180)
+    expect(maxTokensFor('이거 얼마예요?')).toBeGreaterThanOrEqual(180)
+    expect(maxTokensFor('가'.repeat(45))).toBeGreaterThan(300)
+    expect(maxTokensFor('가'.repeat(500))).toBe(480)
+  })
+
+  it('builds compact chat prompts for every target language', () => {
+    expect(buildChatPrompt('ja')).toContain('Japanese')
+    expect(buildChatPrompt('ja')).toContain('"reading_romaji"')
+    expect(buildChatPrompt('ja')).not.toContain('Simplified Chinese')
+    expect(buildChatPrompt('en')).toContain('English')
+    expect(buildChatPrompt('en')).toContain('"reading_ipa"')
+  })
+
+  it('also bounds the repair call with temperature 0 and max_tokens', async () => {
+    const bodies: Record<string, unknown>[] = []
+    const fakeFetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>)
+      return bodies.length === 1 ? chatOk(ZH_MISLABELLED) : chatOk(ZH_TO_KO)
+    }) as typeof fetch
+    await translateTextOpenAI('这个多少钱？', { apiKey: 'k', target: 'zh', fetchFn: fakeFetch })
+    expect(bodies.length).toBe(2)
+    expect(bodies[1].temperature).toBe(0)
+    expect(bodies[1].max_tokens).toBe(maxTokensFor('这个多少钱？'))
+  })
+
   it('sends the strict two-way prompt and accepts Korean speech → Chinese', async () => {
     const bodies: Record<string, unknown>[] = []
     const fakeFetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {

@@ -2,7 +2,7 @@
 // 1) /v1/audio/transcriptions turns the utterance into text,
 // 2) /v1/chat/completions returns the same JSON as the Gemini schema.
 
-import { buildPrompt, buildRepairPrompt, parseResultJson, toWav } from './gemini'
+import { JSON_KEYS, buildRepairPrompt, parseResultJson, toWav } from './gemini'
 import { applyRepair, countScripts, normalizeResult } from './language'
 import { EMPTY_RESULT, type EngineError, type TargetLang, type TranslationResult } from './types'
 
@@ -59,6 +59,36 @@ async function withTimeout(fetchFn: typeof fetch, url: string, init: RequestInit
 async function readError(res: Response): Promise<string> {
   const json = (await res.json().catch(() => ({}))) as { error?: { message?: string } }
   return json?.error?.message ?? res.statusText ?? ''
+}
+
+/**
+ * Compact system prompt for the OpenAI chat step. Same rules and direction
+ * checks as the Gemini prompt, but trimmed to the essentials: fewer prefill
+ * tokens means the translation comes back sooner on every utterance.
+ */
+export function buildChatPrompt(target: TargetLang): string {
+  const name = STT_LANGUAGE[target]
+  const ex = STT_EXAMPLE[target]
+  return (
+    `You are a two-way live interpreter between Korean and ${name}. TARGET LANGUAGE: ${name}.\n` +
+    `You receive ONE short utterance, in Korean, ${name}, or another language. Decide "language" from the words actually heard, never assume Korean:\n` +
+    `- "ko": Korean (Hangul). "target": ${name}. "other": any third language. "none": silence/noise/unintelligible (then all other fields "").\n` +
+    `- "original": exact transcription in the language spoken. Never translate it.\n` +
+    `- "translation": if "language" is "ko", translate INTO ${name} (e.g. "이거 얼마예요?" → ${ex}). If "target" or "other", translate INTO natural Korean (해요체) written in Hangul only — MUST NOT be Chinese, Japanese or English (e.g. ${ex} → "이거 얼마예요?").\n` +
+    `- Pronunciation fields describe the NON-Korean sentence only (the translation when "ko", otherwise the original). Fill only the field(s) for ${name}, the rest "":\n` +
+    `  "pinyin": lowercase pinyin with tone marks, syllables spaced (e.g. "wǒ xiǎng kàn zhège"); "pinyin_numeric": the same pinyin with a tone number after each syllable, neutral tone 5 (e.g. "wo3 xiang3 kan4 zhe4ge5"); "reading_hangul": Hangul pronunciation guide for Japanese or English; "reading_romaji": lowercase Hepburn romaji for Japanese; "reading_ipa": IPA in slashes for English. For "other", put a Hangul pronunciation of the original in "reading_hangul".\n` +
+    `Keep the translation short and natural. No explanations.\n` +
+    `Return ONLY a JSON object with exactly these string keys: ${JSON_KEYS}. No markdown, no extra text.`
+  )
+}
+
+/**
+ * Output token budget for the small JSON answer. Short utterances get a tight
+ * cap (180) so a model cannot ramble; long sentences get room so the JSON is
+ * never truncated mid-object (which would parse to an empty result).
+ */
+export function maxTokensFor(text: string): number {
+  return Math.min(480, Math.max(180, 140 + text.length * 4))
 }
 
 const STT_LANGUAGE: Record<TargetLang, string> = {
@@ -253,6 +283,7 @@ async function chatJson(
   opts: OpenAICallOptions,
   system: string,
   user: string,
+  maxTokens: number,
 ): Promise<TranslationResult> {
   const fetchFn = opts.fetchFn ?? fetch
   const model = (opts.model ?? '').trim() || OPENAI_DEFAULT_MODEL
@@ -266,7 +297,8 @@ async function chatJson(
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${opts.apiKey}` },
         body: JSON.stringify({
           model,
-          temperature: 0.2,
+          temperature: 0,
+          max_tokens: maxTokens,
           response_format: { type: 'json_object' },
           messages: [
             { role: 'system', content: system },
@@ -291,16 +323,23 @@ async function chatJson(
 /** Text (Korean or foreign) → the translation JSON. */
 export async function translateTextOpenAI(text: string, opts: OpenAICallOptions): Promise<TranslationResult> {
   const first = normalizeResult(
-    await chatJson(opts, buildPrompt(opts.target, true), `Utterance (Korean or another language):\n${text}`),
+    await chatJson(
+      opts,
+      buildChatPrompt(opts.target),
+      `Utterance (Korean or another language):\n${text}`,
+      maxTokensFor(text),
+    ),
     opts.target,
   )
   if (!first.repair) return first.result
   try {
+    const original = first.result.original
     const repaired = normalizeResult(
       await chatJson(
         opts,
-        buildRepairPrompt(opts.target, first.repair, first.result.original),
-        `Sentence:\n${first.result.original}`,
+        buildRepairPrompt(opts.target, first.repair, original),
+        `Sentence:\n${original}`,
+        maxTokensFor(original),
       ),
       opts.target,
     ).result
