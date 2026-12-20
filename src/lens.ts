@@ -57,7 +57,18 @@ export function placeholderText(s: Settings): string {
   return `한국어로 말하면 ${TARGET_LABEL[s.target]} 번역과 발음이 여기에 나옵니다.`
 }
 
-/** Returns the newest lines that fit on the lens, joined with newlines. */
+/**
+ * Pads the top with blank lines so that a short block of text sits near the
+ * vertical center of the lens instead of clinging to the top edge. Full pages
+ * (maxLines lines) are left untouched.
+ */
+export function centerLines(lines: string[], maxLines: number): string[] {
+  if (!lines.length || lines.length >= maxLines) return lines
+  const pad = Math.round((maxLines - lines.length) / 2)
+  return [...Array<string>(pad).fill(''), ...lines]
+}
+
+/** Returns the newest lines that fit on the lens, vertically centered, joined with newlines. */
 export function buildLensBody(entry: Entry | null | undefined, opts: LensOptions): string {
   const lines: string[] = []
   const push = (label: string, text: string) => {
@@ -67,19 +78,31 @@ export function buildLensBody(entry: Entry | null | undefined, opts: LensOptions
   }
 
   if (!entry) {
-    return wrap(placeholderText(opts.settings), opts.maxWidth, opts.measure).slice(0, opts.maxLines).join('\n')
+    const placeholder = wrap(placeholderText(opts.settings), opts.maxWidth, opts.measure).slice(0, opts.maxLines)
+    return centerLines(placeholder, opts.maxLines).join('\n')
   }
 
-  if (opts.settings.showMine && entry.original.trim()) push('원문: ', entry.original)
-  if (entry.translation.trim()) push('번역: ', entry.translation)
-  const s = entry.target === opts.settings.target ? opts.settings : { ...opts.settings, target: entry.target }
-  const pron = pickPronunciation(entry, s, opts.advW)
-  if (pron) push('발음: ▶ ', pron)
+  // Korean speech (ko): Korean original → target translation → pronunciation,
+  // so the wearer can show the foreign sentence to the other person.
+  // Foreign speech (target/other): foreign original → Korean translation only.
+  // Pronunciation belongs to the sentence we are producing for the other
+  // person, so it is shown only when the user spoke Korean.
+  const mine = entry.language === 'ko'
+  if ((mine ? opts.settings.showMine : true) && entry.original.trim()) push('원문: ', entry.original)
+  const translation = entry.translation.trim()
+  // Never print the foreign sentence twice as "번역" if a translation failed.
+  if (translation && (mine || translation !== entry.original.trim())) push('번역: ', translation)
+  if (mine) {
+    const s = entry.target === opts.settings.target ? opts.settings : { ...opts.settings, target: entry.target }
+    const pron = pickPronunciation(entry, s, opts.advW)
+    if (pron) push('발음: ▶ ', pron)
+  }
 
   if (!lines.length) {
-    return wrap(placeholderText(opts.settings), opts.maxWidth, opts.measure).slice(0, opts.maxLines).join('\n')
+    const placeholder = wrap(placeholderText(opts.settings), opts.maxWidth, opts.measure).slice(0, opts.maxLines)
+    return centerLines(placeholder, opts.maxLines).join('\n')
   }
   // When a long sentence does not fit, keep the bottom lines (pronunciation
   // and translation) and drop the top (original) first.
-  return lines.slice(-opts.maxLines).join('\n')
+  return centerLines(lines.slice(-opts.maxLines), opts.maxLines).join('\n')
 }

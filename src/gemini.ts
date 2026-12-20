@@ -3,6 +3,7 @@
 // generateContent REST call, which allows browser requests (CORS) with a key
 // from aistudio.google.com.
 
+import { applyRepair, normalizeResult, type RepairDirection } from './language'
 import { SAMPLE_RATE } from './vad'
 import { EMPTY_RESULT, type EngineError, type SpeechLang, type TargetLang, type TranslationResult } from './types'
 
@@ -28,23 +29,53 @@ const TARGET_NAME: Record<TargetLang, string> = {
   en: 'English',
 }
 
+/** Example pair per target: Korean utterance → target translation. */
+const EXAMPLE_KO_TO_TARGET: Record<TargetLang, string> = {
+  zh: '"这个多少钱？"',
+  ja: '"これはいくらですか？"',
+  en: '"How much is this?"',
+}
+
+/** Example pair per target: foreign utterance → Korean translation. */
+const EXAMPLE_FOREIGN: Record<TargetLang, string> = {
+  zh: '"这个多少钱？"',
+  ja: '"これはいくらですか？"',
+  en: '"How much is this?"',
+}
+
+const JSON_KEYS =
+  '"language" ("ko" | "target" | "other" | "none"), "original", "translation", "pinyin", "pinyin_numeric", "reading_hangul", "reading_romaji", "reading_ipa"'
+
 /**
  * The instructions sent to the model. The same text is used for audio and for
- * typed Korean, and by the OpenAI provider's chat step.
+ * typed text, and by the OpenAI provider's chat step. The direction is chosen
+ * strictly from the language of the utterance, so foreign speech is always
+ * translated INTO Korean.
  */
 export function buildPrompt(target: TargetLang, jsonOnly = false): string {
   const name = TARGET_NAME[target]
   const schemaLine = jsonOnly
-    ? `\nReturn ONLY a JSON object with exactly these string keys: "language" ("ko" | "target" | "other" | "none"), "original", "translation", "pinyin", "pinyin_numeric", "reading_hangul", "reading_romaji", "reading_ipa". No markdown, no extra text.`
+    ? `\nReturn ONLY a JSON object with exactly these string keys: ${JSON_KEYS}. No markdown, no extra text.`
     : ''
-  return `You are a live interpreter for a Korean speaker. TARGET LANGUAGE: ${name}.
+  return `You are a two-way live interpreter between Korean and ${name}. TARGET LANGUAGE: ${name}.
 
-The input is ONE short utterance (audio, or typed Korean text).
+You receive ONE short utterance. It may be Korean OR it may be ${name} OR another foreign language. FIRST decide the language from the actual words and their script — NEVER assume the utterance is Korean.
 
-1. "language": "ko" if the utterance is Korean; "target" if it is spoken in TARGET LANGUAGE; "other" if it is clear speech in yet another language; "none" if it is only silence, noise, music or unintelligible speech (then every other field must be "").
-2. "original": exact transcription of what was said, in the language spoken (Korean in Hangul; otherwise the normal script of that language).
-3. "translation": if "language" is "ko", a natural, polite, conversational ${name} translation; otherwise, a natural Korean translation in 해요체.
-4. The pronunciation fields describe the NON-KOREAN sentence (the translation when "language" is "ko"; the original otherwise). Fill only the field(s) that fit TARGET LANGUAGE, the rest "":
+STEP 1 — "language", decided from the words you actually heard:
+- "ko": the utterance is Korean (written in Hangul only, e.g. "이거 얼마예요?").
+- "target": the utterance is ${name} (Chinese = Han characters without Hangul or kana; Japanese = kana; English = English words).
+- "other": clear speech in any third language.
+- "none": only silence, noise, music or unintelligible speech (then every other field must be "").
+
+STEP 2 — "original": exact transcription of what was said, in the language spoken. Korean speech → Hangul; ${name} speech → ${name} script. Never translate "original".
+
+STEP 3 — "translation". The direction depends ONLY on "language":
+- If "language" is "ko" (Korean speech): translate INTO ${name}. "translation" must be written in ${name}, NOT in Korean.
+  Example: original "이거 얼마예요?" → translation ${EXAMPLE_KO_TO_TARGET[target]}
+- If "language" is "target" or "other" (foreign speech): translate INTO natural Korean (해요체). "translation" MUST be written in Hangul (한글) and MUST NOT be Chinese, Japanese or English.
+  Example: original ${EXAMPLE_FOREIGN[target]} → translation "이거 얼마예요?"
+
+STEP 4 — pronunciation fields describe the NON-KOREAN sentence only (the translation when "language" is "ko"; the original when "language" is "target" or "other"). Fill only the field(s) that fit TARGET LANGUAGE, the rest "":
    - "pinyin": Simplified Chinese pinyin with tone marks, ALL LOWERCASE, syllables separated by spaces, e.g. "wǒ xiǎng kàn zhège"
    - "pinyin_numeric": the same pinyin with a tone number after each syllable, neutral tone 5, e.g. "wo3 xiang3 kan4 zhe4ge5"
    - "reading_hangul": Korean-script pronunciation guide for Japanese or English, e.g. Japanese 私は冬が一番好きです → "와타시와 후유가 이치방 스키데스", English "I like winter the best" → "아이 라이크 윈터 더 베스트"
@@ -52,6 +83,34 @@ The input is ONE short utterance (audio, or typed Korean text).
    - "reading_ipa": IPA in slashes for English, e.g. "/aɪ laɪk ˈwɪntər ðə bɛst/"
    - If "language" is "other", put a Korean-script pronunciation of the original in "reading_hangul".
 Keep the translation short and natural. No explanations.${schemaLine}`
+}
+
+/**
+ * A second, forced-direction prompt used when the first answer had the wrong
+ * language (e.g. Chinese speech whose "translation" came back in Chinese).
+ */
+export function buildRepairPrompt(target: TargetLang, direction: RepairDirection, original: string): string {
+  const name = TARGET_NAME[target]
+  const rules =
+    direction === 'toKorean'
+      ? `The sentence below is NOT Korean. Translate it INTO Korean.
+- "language": "target" if it is ${name}, otherwise "other". NEVER "ko".
+- "translation": a natural Korean translation in 해요체, written ONLY in Hangul (한글). It MUST contain Hangul. NEVER write the translation in Chinese, Japanese or English.
+- Pronunciation fields describe the ORIGINAL sentence in its own language (pinyin for Chinese; reading_hangul/romaji for Japanese; reading_hangul/ipa for English; reading_hangul for any other language).`
+      : `The sentence below is Korean. Translate it INTO ${name}.
+- "language": "ko".
+- "translation": a natural, polite, conversational ${name} translation written in ${name}. It MUST NOT be Korean.
+- Pronunciation fields describe the ${name} TRANSLATION (pinyin for Chinese; reading_hangul/romaji for Japanese; reading_hangul/ipa for English).`
+  return `You are a live interpreter. TARGET LANGUAGE: ${name}.
+${rules}
+- "original": repeat the sentence below exactly, unchanged.
+
+The sentence:
+"""
+${original}
+"""
+
+Return ONLY a JSON object with exactly these string keys: ${JSON_KEYS}. No markdown, no extra text.`
 }
 
 /** Wraps PCM s16le mono 16 kHz in a WAV header. */
@@ -135,7 +194,23 @@ export function buildTextRequest(text: string, target: TargetLang): Record<strin
     contents: [
       {
         role: 'user',
-        parts: [{ text: `${buildPrompt(target)}\n\nTyped Korean utterance: ${text}` }],
+        parts: [{ text: `${buildPrompt(target)}\n\nTyped utterance (Korean or another language): ${text}` }],
+      },
+    ],
+    generationConfig: generationConfig(),
+  }
+}
+
+export function buildRepairRequest(
+  target: TargetLang,
+  direction: RepairDirection,
+  original: string,
+): Record<string, unknown> {
+  return {
+    contents: [
+      {
+        role: 'user',
+        parts: [{ text: buildRepairPrompt(target, direction, original) }],
       },
     ],
     generationConfig: generationConfig(),
@@ -174,7 +249,14 @@ export function parseResultJson(text: string): TranslationResult {
     }
   }
   const langs: SpeechLang[] = ['ko', 'target', 'other', 'none']
-  const language = langs.includes(raw.language as SpeechLang) ? (raw.language as SpeechLang) : 'none'
+  const rawLang = typeof raw.language === 'string' ? raw.language.trim().toLowerCase() : ''
+  // Accept case/alias variants the model may emit ("KO", "Chinese", "zh"…):
+  // anything recognisably not Korean is treated as foreign speech and then
+  // refined by script inference in normalizeResult().
+  let language: SpeechLang
+  if (langs.includes(rawLang as SpeechLang)) language = rawLang as SpeechLang
+  else if (!rawLang) language = 'none'
+  else language = 'other'
   if (language === 'none') return { ...EMPTY_RESULT }
   const original = clean(raw.original)
   const translation = clean(raw.translation)
@@ -269,16 +351,33 @@ async function callGemini(body: string, opts: GeminiCallOptions): Promise<Transl
   throw last ?? new GeminiError('Gemini 모델을 찾을 수 없습니다.', true)
 }
 
+/**
+ * Normalises the first answer and, when its direction/language is wrong (e.g.
+ * Chinese speech "translated" into Chinese), asks once more with a forced
+ * direction. Falls back to the normalised first answer if the repair fails.
+ */
+async function interpret(body: string, opts: GeminiCallOptions): Promise<TranslationResult> {
+  const first = normalizeResult(await callGemini(body, opts), opts.target)
+  if (!first.repair) return first.result
+  try {
+    const repairedBody = JSON.stringify(buildRepairRequest(opts.target, first.repair, first.result.original))
+    const repaired = normalizeResult(await callGemini(repairedBody, opts), opts.target).result
+    return applyRepair(first.result, repaired, first.repair, opts.target)
+  } catch {
+    return first.result
+  }
+}
+
 export async function translateUtterance(
   pcm: Int16Array,
   opts: GeminiCallOptions,
 ): Promise<TranslationResult> {
   const body = JSON.stringify(buildAudioRequest(toBase64(toWav(pcm)), opts.target))
-  return callGemini(body, opts)
+  return interpret(body, opts)
 }
 
-/** Typed Korean text → translation + pronunciation (no audio). */
+/** Typed text (Korean or foreign) → translation + pronunciation (no audio). */
 export async function translateText(text: string, opts: GeminiCallOptions): Promise<TranslationResult> {
   const body = JSON.stringify(buildTextRequest(text, opts.target))
-  return callGemini(body, opts)
+  return interpret(body, opts)
 }

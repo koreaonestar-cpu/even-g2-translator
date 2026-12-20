@@ -233,11 +233,16 @@ function openBig(): void {
   if (!latest) return
   $('#big-text').textContent = latest.translation
   $('#big-pron').textContent = pronLine(latest)
+  $('#big-pron').hidden = !$('#big-pron').textContent
   $('#big-ko').textContent = latest.original
   $('#big-view').hidden = false
 }
 
 function pronLine(e: Entry): string {
+  // Pronunciation is only for the foreign sentence the user produces when
+  // speaking Korean. When the other person speaks a foreign language, show
+  // the foreign original and the Korean translation only.
+  if (e.language !== 'ko') return ''
   const s = e.target === current.target ? current : { ...current, target: e.target }
   const p = pickPronunciation(e, s, advW)
   return p ? `▶ ${p}` : ''
@@ -299,6 +304,7 @@ function paintShow(e: Entry | null): void {
   if (!$('#big-view').hidden && e === latest) {
     $('#big-text').textContent = e.translation
     $('#big-pron').textContent = pronLine(e)
+    $('#big-pron').hidden = !$('#big-pron').textContent
     $('#big-ko').textContent = e.original
   }
 }

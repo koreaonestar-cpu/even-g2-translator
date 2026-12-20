@@ -101,4 +101,48 @@ describe('phone UI wiring', () => {
     setPaused(true)
     expect(document.querySelector('#pause-btn')!.textContent).toBe('다시 시작')
   })
+
+  it('renders foreign speech as Korean translation + foreign original, without pronunciation', () => {
+    const { handlers } = setup()
+    const entry: Entry = {
+      ...result,
+      id: 2,
+      target: 'zh',
+      source: 'voice',
+      time: 0,
+      language: 'target',
+      original: '这个多少钱？',
+      translation: '이거 얼마예요?',
+      pinyin: 'zhège duōshǎo qián',
+      pinyinNumeric: 'zhe4ge5 duo1shao3 qian2',
+    }
+    renderConversation([entry], { ...DEFAULT_SETTINGS, geminiKey: 'k' })
+
+    const bubble = document.querySelector('#log .bubble')!
+    expect(bubble.classList.contains('them')).toBe(true)
+    expect(document.querySelector('#log .bubble .who')!.textContent).toBe('상대 → 한국어')
+    const main = document.querySelector('#log .bubble .main')!
+    expect(main.textContent).toBe('이거 얼마예요?')
+    expect(main.getAttribute('lang')).toBe('ko')
+    const sub = document.querySelector('#log .bubble .sub')!
+    expect(sub.textContent).toBe('这个多少钱？')
+    expect(sub.getAttribute('lang')).toBe('zh-CN')
+    const pron = document.querySelector('#log .bubble .pron') as HTMLElement
+    expect(pron.textContent).toBe('')
+    expect(pron.hidden).toBe(true)
+
+    expect(document.querySelector('#show-main')!.textContent).toBe('이거 얼마예요?')
+    expect(document.querySelector('#show-main')!.getAttribute('lang')).toBe('ko')
+    expect(document.querySelector('#show-pron')!.textContent).toBe('')
+    expect((document.querySelector('#show-pron') as HTMLElement).hidden).toBe(true)
+    expect(document.querySelector('#show-ko')!.textContent).toContain('원문 · 这个多少钱？')
+
+    document.querySelector<HTMLButtonElement>('#big-btn')!.click()
+    expect(document.querySelector('#big-text')!.textContent).toBe('이거 얼마예요?')
+    expect(document.querySelector('#big-pron')!.textContent).toBe('')
+    expect((document.querySelector('#big-pron') as HTMLElement).hidden).toBe(true)
+
+    document.querySelector<HTMLButtonElement>('#speak-btn')!.click()
+    expect(handlers.onSpeak).toHaveBeenCalledTimes(1)
+  })
 })

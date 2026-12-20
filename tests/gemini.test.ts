@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   buildAudioRequest,
   buildPrompt,
+  buildRepairPrompt,
   buildTextRequest,
   describeGeminiError,
   parseResponse,
@@ -40,12 +41,34 @@ describe('prompt', () => {
     expect(zh).toContain('"reading_romaji"')
   })
 
+  it('states both directions clearly, with Korean output required for foreign speech', () => {
+    const zh = buildPrompt('zh')
+    expect(zh).toContain('translate INTO natural Korean')
+    expect(zh).toContain('MUST be written in Hangul')
+    expect(zh).toContain('MUST NOT be Chinese, Japanese or English')
+    expect(zh).toContain('original "这个多少钱？" → translation "이거 얼마예요?"')
+    expect(zh).toContain('translate INTO Simplified Chinese')
+    expect(zh).not.toContain('for a Korean speaker. TARGET LANGUAGE')
+  })
+
   it('mentions Japanese and English when selected', () => {
     expect(buildPrompt('ja')).toContain('Japanese')
     expect(buildPrompt('ja')).toContain('"reading_romaji"')
+    expect(buildPrompt('ja')).toContain('original "これはいくらですか？" → translation "이거 얼마예요?"')
     expect(buildPrompt('en')).toContain('English')
     expect(buildPrompt('en')).toContain('"reading_ipa"')
+    expect(buildPrompt('en')).toContain('original "How much is this?" → translation "이거 얼마예요?"')
     expect(buildPrompt('en', true)).toContain('Return ONLY a JSON object')
+  })
+
+  it('builds forced-direction repair prompts', () => {
+    const toKo = buildRepairPrompt('zh', 'toKorean', '这个多少钱？')
+    expect(toKo).toContain('Translate it INTO Korean')
+    expect(toKo).toContain('NEVER "ko"')
+    expect(toKo).toContain('这个多少钱？')
+    const toTarget = buildRepairPrompt('zh', 'toTarget', '이거 얼마예요?')
+    expect(toTarget).toContain('Translate it INTO Simplified Chinese')
+    expect(toTarget).toContain('It MUST NOT be Korean')
   })
 })
 
@@ -66,9 +89,9 @@ describe('request building', () => {
     expect(req.generationConfig.responseSchema.required).toContain('pinyin_numeric')
   })
 
-  it('builds a text request for typed Korean', () => {
+  it('builds a text request that accepts Korean or foreign typed text', () => {
     const req = buildTextRequest('이거 얼마예요?', 'en') as { contents: { parts: { text: string }[] }[] }
-    expect(req.contents[0].parts[0].text).toContain('Typed Korean utterance: 이거 얼마예요?')
+    expect(req.contents[0].parts[0].text).toContain('Typed utterance (Korean or another language): 이거 얼마예요?')
     expect(req.contents[0].parts[0].text).toContain('English')
   })
 })
@@ -99,6 +122,15 @@ describe('parseResponse', () => {
     const r = parseResultJson(JSON.stringify({ ...RESULT, pinyin: 'WǑ XIǍNG', pinyin_numeric: 'WO3 XIANG3' }))
     expect(r.pinyin).toBe('wǒ xiǎng')
     expect(r.pinyinNumeric).toBe('wo3 xiang3')
+  })
+
+  it('tolerates language label variants instead of dropping the result', () => {
+    const r = parseResultJson(
+      JSON.stringify({ language: 'Chinese', original: '这个多少钱？', translation: '이거 얼마예요?' }),
+    )
+    expect(r.language).toBe('other')
+    expect(r.translation).toBe('이거 얼마예요?')
+    expect(parseResultJson(JSON.stringify({ ...RESULT, language: 'KO' })).language).toBe('ko')
   })
 })
 
@@ -138,5 +170,125 @@ describe('calling the API', () => {
       translateUtterance(new Int16Array(160), { apiKey: 'bad', target: 'zh', fetchFn: fakeFetch }),
     ).rejects.toMatchObject({ fatal: true })
     expect(calls).toBe(1)
+  })
+
+  it('repairs Chinese speech mislabelled as Korean and translated into Chinese', async () => {
+    const bodies: string[] = []
+    const fakeFetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      bodies.push(String(init?.body ?? ''))
+      if (bodies.length === 1) {
+        // The bug: foreign speech labelled "ko", so "translation" is Chinese again.
+        return geminiOk({
+          language: 'ko',
+          original: '这个多少钱？',
+          translation: '这个多少钱？',
+          pinyin: 'zhège duōshǎo qián',
+          pinyin_numeric: 'zhe4ge5 duo1shao3 qian2',
+          reading_hangul: '',
+          reading_romaji: '',
+          reading_ipa: '',
+        })
+      }
+      return geminiOk({
+        language: 'target',
+        original: '这个多少钱？',
+        translation: '이거 얼마예요?',
+        pinyin: 'zhège duōshǎo qián',
+        pinyin_numeric: 'zhe4ge5 duo1shao3 qian2',
+        reading_hangul: '',
+        reading_romaji: '',
+        reading_ipa: '',
+      })
+    }) as typeof fetch
+
+    const r = await translateText('这个多少钱？', { apiKey: 'k', target: 'zh', fetchFn: fakeFetch })
+    expect(bodies.length).toBe(2)
+    expect(bodies[1]).toContain('Translate it INTO Korean')
+    expect(bodies[1]).toContain('这个多少钱？')
+    expect(r.language).toBe('target')
+    expect(r.original).toBe('这个多少钱？')
+    expect(r.translation).toBe('이거 얼마예요?')
+    expect(r.pinyin).toBe('zhège duōshǎo qián')
+  })
+
+  it('repairs a foreign utterance whose translation came back in Chinese', async () => {
+    const bodies: string[] = []
+    const fakeFetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      bodies.push(String(init?.body ?? ''))
+      if (bodies.length === 1) {
+        return geminiOk({
+          language: 'target',
+          original: '这个多少钱？',
+          translation: '这个多少钱？',
+          pinyin: 'zhège duōshǎo qián',
+          pinyin_numeric: 'zhe4ge5 duo1shao3 qian2',
+          reading_hangul: '',
+          reading_romaji: '',
+          reading_ipa: '',
+        })
+      }
+      return geminiOk({
+        language: 'target',
+        original: '这个多少钱？',
+        translation: '이거 얼마예요?',
+        pinyin: 'zhège duōshǎo qián',
+        pinyin_numeric: 'zhe4ge5 duo1shao3 qian2',
+        reading_hangul: '',
+        reading_romaji: '',
+        reading_ipa: '',
+      })
+    }) as typeof fetch
+
+    const r = await translateText('这个多少钱？', { apiKey: 'k', target: 'zh', fetchFn: fakeFetch })
+    expect(bodies.length).toBe(2)
+    expect(r.translation).toBe('이거 얼마예요?')
+  })
+
+  it('does not call the model twice when foreign speech already translates to Korean', async () => {
+    let calls = 0
+    const fakeFetch = (async () => {
+      calls++
+      return geminiOk({
+        language: 'target',
+        original: '这个多少钱？',
+        translation: '이거 얼마예요?',
+        pinyin: 'zhège duōshǎo qián',
+        pinyin_numeric: 'zhe4ge5 duo1shao3 qian2',
+        reading_hangul: '',
+        reading_romaji: '',
+        reading_ipa: '',
+      })
+    }) as typeof fetch
+
+    const r = await translateText('这个多少钱？', { apiKey: 'k', target: 'zh', fetchFn: fakeFetch })
+    expect(calls).toBe(1)
+    expect(r.language).toBe('target')
+    expect(r.translation).toBe('이거 얼마예요?')
+  })
+
+  it('never leaks a Chinese string as the Korean translation when the repair call fails', async () => {
+    let calls = 0
+    const fakeFetch = (async () => {
+      calls++
+      if (calls === 1) {
+        return geminiOk({
+          language: 'ko',
+          original: '这个多少钱？',
+          translation: '这个多少钱？',
+          pinyin: 'zhège duōshǎo qián',
+          pinyin_numeric: 'zhe4ge5 duo1shao3 qian2',
+          reading_hangul: '',
+          reading_romaji: '',
+          reading_ipa: '',
+        })
+      }
+      return okResponse({ error: { message: 'quota exceeded' } }, 429)
+    }) as typeof fetch
+
+    const r = await translateText('这个多少钱？', { apiKey: 'k', target: 'zh', fetchFn: fakeFetch })
+    expect(calls).toBe(2)
+    expect(r.language).toBe('target')
+    expect(r.translation).toBe('')
+    expect(r.original).toBe('这个多少钱？')
   })
 })

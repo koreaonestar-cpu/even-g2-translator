@@ -2,7 +2,8 @@
 // 1) /v1/audio/transcriptions turns the utterance into text,
 // 2) /v1/chat/completions returns the same JSON as the Gemini schema.
 
-import { buildPrompt, parseResultJson, toWav } from './gemini'
+import { buildPrompt, buildRepairPrompt, parseResultJson, toWav } from './gemini'
+import { applyRepair, normalizeResult } from './language'
 import { EMPTY_RESULT, type EngineError, type TargetLang, type TranslationResult } from './types'
 
 export const OPENAI_DEFAULT_MODEL = 'gpt-4o-mini'
@@ -84,8 +85,12 @@ export async function transcribeWav(pcm: Int16Array, opts: OpenAICallOptions): P
   return String(json.text ?? '').trim()
 }
 
-/** Text (any language) → the translation JSON. */
-export async function translateTextOpenAI(text: string, opts: OpenAICallOptions): Promise<TranslationResult> {
+/** One chat/completions JSON call (system prompt + one user message). */
+async function chatJson(
+  opts: OpenAICallOptions,
+  system: string,
+  user: string,
+): Promise<TranslationResult> {
   const fetchFn = opts.fetchFn ?? fetch
   const model = (opts.model ?? '').trim() || OPENAI_DEFAULT_MODEL
   let res: Response
@@ -101,8 +106,8 @@ export async function translateTextOpenAI(text: string, opts: OpenAICallOptions)
           temperature: 0.2,
           response_format: { type: 'json_object' },
           messages: [
-            { role: 'system', content: buildPrompt(opts.target, true) },
-            { role: 'user', content: `Utterance to interpret:\n${text}` },
+            { role: 'system', content: system },
+            { role: 'user', content: user },
           ],
         }),
       },
@@ -118,6 +123,28 @@ export async function translateTextOpenAI(text: string, opts: OpenAICallOptions)
   const content = json.choices?.[0]?.message?.content ?? ''
   if (!content.trim()) return { ...EMPTY_RESULT }
   return parseResultJson(content)
+}
+
+/** Text (Korean or foreign) → the translation JSON. */
+export async function translateTextOpenAI(text: string, opts: OpenAICallOptions): Promise<TranslationResult> {
+  const first = normalizeResult(
+    await chatJson(opts, buildPrompt(opts.target, true), `Utterance (Korean or another language):\n${text}`),
+    opts.target,
+  )
+  if (!first.repair) return first.result
+  try {
+    const repaired = normalizeResult(
+      await chatJson(
+        opts,
+        buildRepairPrompt(opts.target, first.repair, first.result.original),
+        `Sentence:\n${first.result.original}`,
+      ),
+      opts.target,
+    ).result
+    return applyRepair(first.result, repaired, first.repair, opts.target)
+  } catch {
+    return first.result
+  }
 }
 
 export async function translateUtteranceOpenAI(

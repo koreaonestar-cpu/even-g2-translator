@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildLensBody, placeholderText, wrap } from '../src/lens'
+import { buildLensBody, centerLines, placeholderText, wrap } from '../src/lens'
 import { DEFAULT_SETTINGS, type Settings } from '../src/settings'
 import type { Entry } from '../src/transcript'
 
@@ -28,14 +28,49 @@ function opts(settings: Settings, maxLines = 9, maxWidth = 560, w: (cp: number) 
   return { maxWidth, maxLines, settings, measure, advW: w }
 }
 
+const content = (body: string) => body.split('\n').filter((l) => l !== '')
+
 describe('buildLensBody', () => {
   it('lays out Korean original / Chinese translation / pinyin', () => {
     const lines = buildLensBody(makeEntry(), opts(DEFAULT_SETTINGS)).split('\n')
-    expect(lines).toEqual([
+    expect(content(lines.join('\n'))).toEqual([
       '원문: 나는 겨울이 제일 좋아',
       '번역: 我最喜欢冬天。',
       '발음: ▶ wǒ zuì xǐhuān dōngtiān',
     ])
+  })
+
+  it('centers short text vertically instead of pinning it to the top', () => {
+    const lines = buildLensBody(makeEntry(), opts(DEFAULT_SETTINGS)).split('\n')
+    // 3 content lines in a 9-line lens sit on rows 3-5 (3 blank lines above,
+    // rows 6-8 left empty below) — the visual middle of the lens.
+    expect(lines).toEqual([
+      '',
+      '',
+      '',
+      '원문: 나는 겨울이 제일 좋아',
+      '번역: 我最喜欢冬天。',
+      '발음: ▶ wǒ zuì xǐhuān dōngtiān',
+    ])
+    const first = lines.findIndex((l) => l !== '')
+    const last = lines.length - 1
+    expect(first).toBe(3)
+    expect(last).toBe(5)
+    expect(first).toBe(9 - 1 - last) // same room above and below
+  })
+
+  it('centerLines pads the top to reach the middle and leaves full pages alone', () => {
+    expect(centerLines(['a'], 9)).toEqual(['', '', '', '', 'a'])
+    expect(centerLines(['a', 'b'], 9)).toEqual(['', '', '', '', 'a', 'b'])
+    expect(centerLines(['a', 'b', 'c'], 9)).toEqual(['', '', '', 'a', 'b', 'c'])
+    const full = ['1', '2', '3', '4', '5', '6', '7', '8', '9']
+    expect(centerLines(full, 9)).toEqual(full)
+  })
+
+  it('centers the placeholder too', () => {
+    const lines = buildLensBody(null, opts(DEFAULT_SETTINGS)).split('\n')
+    expect(lines[0]).toBe('')
+    expect(lines.filter(Boolean).join(' ')).toContain('중국어 번역과 발음')
   })
 
   it('uses numeric pinyin when the setting says so', () => {
@@ -105,6 +140,74 @@ describe('buildLensBody', () => {
   it('shows a placeholder when there is no entry yet', () => {
     expect(buildLensBody(null, opts(DEFAULT_SETTINGS))).toContain('중국어 번역과 발음')
     expect(placeholderText({ ...DEFAULT_SETTINGS, target: 'ja' })).toContain('일본어')
+  })
+
+  it('shows only foreign original + Korean translation (no pronunciation) when the other person speaks Chinese', () => {
+    const e = makeEntry({
+      language: 'target',
+      original: '这个多少钱？',
+      translation: '이거 얼마예요?',
+      pinyin: 'zhège duōshǎo qián',
+      pinyinNumeric: 'zhe4ge5 duo1shao3 qian2',
+    })
+    const body = buildLensBody(e, opts(DEFAULT_SETTINGS))
+    const lines = body.split('\n')
+    expect(content(body)).toEqual(['원문: 这个多少钱？', '번역: 이거 얼마예요?'])
+    // 2 content lines are centered in the 9-line lens (4 blank lines above).
+    expect(lines.findIndex((l) => l !== '')).toBe(4)
+    expect(body).not.toContain('발음')
+    expect(body).not.toContain('zhège')
+  })
+
+  it('hides pronunciation for foreign Japanese and English speech too', () => {
+    const ja = makeEntry({
+      target: 'ja',
+      language: 'target',
+      original: 'これはいくらですか？',
+      translation: '이거 얼마예요?',
+      pinyin: '',
+      pinyinNumeric: '',
+      readingHangul: '고레와 이쿠라데스카',
+      readingRomaji: 'kore wa ikura desu ka',
+    })
+    expect(content(buildLensBody(ja, opts({ ...DEFAULT_SETTINGS, target: 'ja' })))).toEqual([
+      '원문: これはいくらですか？',
+      '번역: 이거 얼마예요?',
+    ])
+    const en = makeEntry({
+      target: 'en',
+      language: 'other',
+      original: 'How much is this?',
+      translation: '이거 얼마예요?',
+      pinyin: '',
+      pinyinNumeric: '',
+      readingHangul: '하우 머치 이즈 디스',
+      readingIpa: '/haʊ mʌtʃ ɪz ðɪs/',
+    })
+    const enBody = buildLensBody(en, opts({ ...DEFAULT_SETTINGS, target: 'en' }))
+    expect(content(enBody)).toEqual(['원문: How much is this?', '번역: 이거 얼마예요?'])
+    expect(enBody).not.toContain('발음')
+  })
+
+  it('still shows the foreign original when showMine (Korean original) is off', () => {
+    const s = { ...DEFAULT_SETTINGS, showMine: false }
+    const e = makeEntry({
+      language: 'target',
+      original: '这个多少钱？',
+      translation: '이거 얼마예요?',
+    })
+    expect(content(buildLensBody(e, opts(s)))).toEqual(['원문: 这个多少钱？', '번역: 이거 얼마예요?'])
+  })
+
+  it('never prints the foreign sentence twice as the translation', () => {
+    const e = makeEntry({
+      language: 'target',
+      original: '这个多少钱？',
+      translation: '这个多少钱？',
+      pinyin: '',
+      pinyinNumeric: '',
+    })
+    expect(content(buildLensBody(e, opts(DEFAULT_SETTINGS)))).toEqual(['원문: 这个多少钱？'])
   })
 })
 
